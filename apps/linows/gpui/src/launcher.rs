@@ -3461,7 +3461,9 @@ impl Launcher {
         self.arm_frost(blur::surfaces_fade(frosted), window, cx);
         let grid_since = self.grid_since.take();
         self.prepare_backdrop(&th, window, cx);
-        let home = self.at_home(cx);
+        // The empty query rests on the bar alone only for the launchpad;
+        // otherwise it lists the filter strip's scope (every app under All).
+        let home = self.at_home(cx) && launchpad_shown(&th);
         let focus_handle = self.input.read(cx).focus_handle.clone();
         if self.was_home && !home {
             self.results_epoch += 1;

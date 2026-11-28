@@ -46,7 +46,7 @@ use crate::icons::IconStore;
 use crate::imagecache::PreviewImages;
 use crate::launchpad::{self, Launchpad, Notice, Tone};
 use crate::levels::{self, Levels};
-use crate::modes::Mode;
+use crate::modes::{Filter, Mode};
 use crate::motion;
 use crate::picked::{self, Picked};
 use crate::preview::{self, ClipDeleted, Preview};
@@ -233,6 +233,8 @@ pub struct Launcher {
     selected: usize,
     scroll: UniformListScrollHandle,
     mode: Mode,
+    /// The bottom strip's scope (All / Apps / Files / Plugins).
+    filter: Filter,
     /// Walk `/proc` again on the next `ps"` search: on entering the mode and
     /// after a kill.
     refresh_processes: bool,
@@ -376,6 +378,7 @@ impl Launcher {
             selected: 0,
             scroll: UniformListScrollHandle::new(),
             mode: Mode::Search,
+            filter: Filter::default(),
             refresh_processes: false,
             translation: None,
             picked: Picked::default(),
@@ -549,7 +552,10 @@ impl Launcher {
             return;
         }
         let home = query.trim().is_empty();
-        let (mode, _) = Mode::of(&query);
+        // The strip's scope rides in as a prefix: the engine and the modes
+        // see one query, as if the prefix had been typed.
+        let effective = self.filter.apply(&query);
+        let (mode, _) = Mode::of(&effective);
         if mode != Mode::Search || home {
             self.ai.cancel();
         }
@@ -563,7 +569,7 @@ impl Launcher {
         let bento = home && !self.command_mode && launchpad_shown(&theme::get());
         self.launchpad
             .update(cx, |launchpad, cx| launchpad.set_shown(bento, cx));
-        if home && !home_lists() {
+        if effective.trim().is_empty() && !home_lists() {
             self.set_rows(Vec::new());
             self.selected = 0;
             self.sync_preview(cx);
@@ -577,7 +583,7 @@ impl Launcher {
             if debounce {
                 cx.background_executor().timer(DEBOUNCE).await;
             }
-            let typed = query.clone();
+            let typed = effective.clone();
             let rows = bg::blocking(move || {
                 let query = typed;
                 let started = std::time::Instant::now();
@@ -608,7 +614,7 @@ impl Launcher {
                 this.scroll
                     .scroll_to_item(this.selected, ScrollStrategy::Top);
                 this.sync_preview(cx);
-                let web = mode == Mode::Search && !home && !query.trim_start().contains('"');
+                let web = mode == Mode::Search && !home && !effective.trim_start().contains('"');
                 if web {
                     let has_local = this.has_local_rows();
                     this.ai.update(&query, has_local, cx);
@@ -983,6 +989,7 @@ impl Launcher {
                 "enter" => self.enter(cx),
                 "down" => self.move_selection(1, cx),
                 "up" => self.move_selection(-1, cx),
+                "tab" if ctrl => self.step_filter(if shift { -1 } else { 1 }, cx),
                 "tab" => self.move_selection(if shift { -1 } else { 1 }, cx),
                 "n" if ctrl => self.move_selection(1, cx),
                 _ => self.open_row_digit(ks, cx),
@@ -1288,7 +1295,7 @@ impl Launcher {
     fn escape(&mut self, cx: &mut Context<Self>) -> bool {
         if self.levels.is_active() {
             self.pop_level(cx);
-        } else if self.mode.is_prefixed() {
+        } else if self.mode.is_prefixed() && !self.query(cx).is_empty() {
             self.set_query("", cx);
         } else {
             self.shell.hide();
@@ -3037,6 +3044,7 @@ impl Launcher {
                     card.children(list)
                 }
             })
+            .when(!self.levels.is_active(), |card| card.child(self.filter_strip(th, cx)))
             .when(!seated && th.split() && th.hints, |card| {
                 card.child(self.footer(hint.clone(), th, cx))
             })
@@ -3117,6 +3125,62 @@ impl Launcher {
             .when(th.split() && th.hints, |el| {
                 el.child(self.hint_bar(hint, th, cx))
             })
+    }
+
+    /// Switch the bottom strip's scope and search again.
+    fn set_filter(&mut self, filter: Filter, cx: &mut Context<Self>) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.selected = 0;
+            self.search(cx);
+        }
+    }
+
+    /// Ctrl+Tab / Ctrl+Shift+Tab: the next or previous scope.
+    fn step_filter(&mut self, by: i32, cx: &mut Context<Self>) -> bool {
+        self.set_filter(self.filter.step(by), cx);
+        true
+    }
+
+    /// All / Apps / Files / Plugins under the rows, the active one filled
+    /// with the accent. Click a chip, or Ctrl+Tab through them.
+    fn filter_strip(&self, th: &Theme, cx: &mut Context<Self>) -> Div {
+        let chips = Filter::ALL.iter().copied().map(|filter| {
+            let active = filter == self.filter;
+            let (fg, bg) = if active {
+                (th.on_accent, th.accent)
+            } else {
+                (th.text_muted, th.control_fill)
+            };
+            div()
+                .id(("filter", filter as usize))
+                .flex()
+                .items_center()
+                .gap(px(theme::CHIP_PADDING_X))
+                .px(px(theme::CHIP_PADDING_X * 2.0))
+                .py(px(theme::CHIP_PADDING_X * 0.5))
+                .rounded(px(th.chip_radius()))
+                .bg(bg)
+                .text_color(fg)
+                .text_size(px(th.font_size - 2.0))
+                .cursor_pointer()
+                .when(!active, |el| el.hover(|el| el.bg(th.selection_fill)))
+                .on_click(cx.listener(move |this, _, _, cx| this.set_filter(filter, cx)))
+                .child(svg().path(filter.glyph()).size(px(12.0)).text_color(fg))
+                .child(filter.label())
+        });
+        div()
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap(px(theme::CHIP_PADDING_X))
+            .px(px(theme::ROW_PADDING_X))
+            .py(px(theme::CHIP_PADDING_X))
+            .border_t(px(1.0))
+            .border_color(th.divider())
+            .children(chips)
+            .child(div().flex_1())
+            .child(muted_text("Ctrl+Tab", th).text_size(px(th.font_size - 3.0)))
     }
 
     /// The classic full-width hint bar: the hint (and the Todo tally) left,

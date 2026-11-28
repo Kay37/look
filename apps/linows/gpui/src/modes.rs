@@ -306,3 +306,102 @@ mod tests {
         assert_eq!(rows[0].title, "kill");
     }
 }
+
+/// The bottom strip's scope: what the empty query lists and what typing
+/// searches. The strip prepends the matching prefix, so the engine and the
+/// modes stay as they are; a prefix typed by hand wins over the strip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    /// Everything; the empty query lists every app A-Z.
+    #[default]
+    All,
+    Apps,
+    Files,
+    /// The built-in command tools (`:` menu).
+    Plugins,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 4] = [Filter::All, Filter::Apps, Filter::Files, Filter::Plugins];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::Apps => "Apps",
+            Filter::Files => "Files",
+            Filter::Plugins => "Plugins",
+        }
+    }
+
+    pub fn glyph(self) -> &'static str {
+        match self {
+            Filter::All => glyphs::SEARCH,
+            Filter::Apps => glyphs::APP,
+            Filter::Files => glyphs::FILE,
+            Filter::Plugins => glyphs::TERMINAL,
+        }
+    }
+
+    /// The next (or previous) filter, wrapping around.
+    pub fn step(self, by: i32) -> Filter {
+        let at = Self::ALL.iter().position(|f| *f == self).unwrap_or(0) as i32;
+        Self::ALL[(at + by).rem_euclid(Self::ALL.len() as i32) as usize]
+    }
+
+    /// The query the engine sees for what was typed.
+    pub fn apply(self, typed: &str) -> String {
+        if has_own_prefix(typed) {
+            return typed.to_string();
+        }
+        match self {
+            Filter::All if typed.trim().is_empty() => "a\"".to_string(),
+            Filter::All => typed.to_string(),
+            Filter::Apps => format!("a\"{}", typed.trim_start()),
+            Filter::Files => format!("f\"{}", typed.trim_start()),
+            Filter::Plugins => format!("{COMMAND}{}", typed.trim_start()),
+        }
+    }
+}
+
+/// Whether the typed text already picks a mode: a leading `:` or `"`, or a
+/// short `x"` prefix such as `a"` or `ps"`.
+fn has_own_prefix(typed: &str) -> bool {
+    let t = typed.trim_start();
+    if t.starts_with(COMMAND) || t.starts_with(DISCOVERY) {
+        return true;
+    }
+    t.char_indices()
+        .take(3)
+        .any(|(i, c)| c == DISCOVERY && t[..i].chars().all(|c| c.is_ascii_alphabetic()))
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::Filter;
+
+    #[test]
+    fn empty_all_lists_apps() {
+        assert_eq!(Filter::All.apply(""), "a\"");
+        assert_eq!(Filter::All.apply("zen"), "zen");
+    }
+
+    #[test]
+    fn scopes_prefix_the_query() {
+        assert_eq!(Filter::Apps.apply("zen"), "a\"zen");
+        assert_eq!(Filter::Files.apply(""), "f\"");
+        assert_eq!(Filter::Plugins.apply("calc"), ":calc");
+    }
+
+    #[test]
+    fn typed_prefix_wins() {
+        assert_eq!(Filter::Files.apply("c\"hello"), "c\"hello");
+        assert_eq!(Filter::Apps.apply("ps\"firefox"), "ps\"firefox");
+        assert_eq!(Filter::Apps.apply(":calc"), ":calc");
+    }
+
+    #[test]
+    fn step_wraps() {
+        assert_eq!(Filter::Plugins.step(1), Filter::All);
+        assert_eq!(Filter::All.step(-1), Filter::Plugins);
+    }
+}

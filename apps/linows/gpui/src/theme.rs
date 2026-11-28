@@ -649,11 +649,34 @@ impl Theme {
         // Custom has no palette of its own; the fallback preset only lends
         // its triplets to keys the config lacks.
         let (tint_fallback, border_fallback) = (preset.tint, preset.border);
-        let preset = if id == CUSTOM_THEME {
+        let mut preset = if id == CUSTOM_THEME {
             custom_preset(text)
         } else {
             preset.clone()
         };
+        // Optional palette overrides, so an outside palette (a desktop
+        // shell's Material colours, say) can set more than text, tint and
+        // border: `ui_accent_*`, `ui_selection_*`, `ui_control_*`,
+        // `ui_panel_*`, each with an optional `_opacity`. Unset keys leave
+        // the preset's slot alone.
+        let slot = |prefix: &str, current: Rgba| -> Rgba {
+            let red = get(&format!("{prefix}_red"));
+            if red.is_none() {
+                return current;
+            }
+            let base = [current.color.red, current.color.green, current.color.blue];
+            rgba(
+                triplet(prefix, base),
+                num(&format!("{prefix}_opacity"), current.alpha),
+            )
+        };
+        preset.accent = slot("ui_accent", preset.accent);
+        preset.on_accent = on_fill(preset.accent);
+        preset.selection = slot("ui_selection", preset.selection);
+        preset.control = slot("ui_control", preset.control);
+        preset.panel = slot("ui_panel", preset.panel);
+        preset.muted = slot("ui_muted", preset.muted);
+        preset.secondary = slot("ui_secondary", preset.secondary);
 
         Self {
             // Blur Opacity thins the tint only where there is frost to show

@@ -94,6 +94,7 @@ impl Mode {
 static HINT_SEARCH: Hint = Hint::new(&[
     Piece::Id(shortcuts::ACTIONS, "Actions"),
     Piece::Id(shortcuts::HELP, "Help"),
+    Piece::Id(shortcuts::SETTINGS, "Settings"),
 ]);
 static HINT_PREFIX_MENU: Hint = Hint::new(&[
     Piece::Key("Enter", "Pick prefix"),

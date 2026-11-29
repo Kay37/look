@@ -121,6 +121,7 @@ fn plain(query: &str) -> Vec<Row> {
             rows,
         );
     }
+    rows = rows::files_last(rows);
     // Above everything and takes the selection: an expression is a question,
     // and the answer outranks a file that fuzzy-matched some of its digits.
     if let Some(answer) = calc::calc_inline(query) {

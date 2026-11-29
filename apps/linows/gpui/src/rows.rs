@@ -639,6 +639,17 @@ pub fn prepend_quick_folders(
     rows
 }
 
+/// Files and folders after every other row (apps, URLs, actions), each group
+/// in its own order. Pinned quick folders are shortcuts the user chose, so
+/// they keep their place.
+pub fn files_last(rows: Vec<Row>) -> Vec<Row> {
+    let (mut first, files): (Vec<Row>, Vec<Row>) = rows.into_iter().partition(|r| {
+        !(matches!(r.kind.as_str(), "file" | "folder") && !r.id.starts_with(QUICK_FOLDER_ID))
+    });
+    first.extend(files);
+    first
+}
+
 /// Stable score-descending merge: a remembered URL rises exactly as far as
 /// its frecency earns against local matches, and on ties the local row stays
 /// ahead. Mirrors macOS `LauncherView+URLResults.mergeByScore`.
@@ -677,7 +688,22 @@ pub fn place_url_row(url: Row, tier: UrlTier, mut ranked: Vec<Row>) -> Vec<Row> 
 mod tests {
     use super::*;
 
-    #[test]
+#[test]
+    fn files_last_keeps_quick_folders_and_order() {
+        let mut quick = row("Downloads", "folder", 0);
+        quick.id = format!("{QUICK_FOLDER_ID}downloads");
+        let out = files_last(vec![
+            quick,
+            row("chrome.txt", "file", 900),
+            row("Chrome", "app", 500),
+            row("chrome-stuff", "folder", 800),
+            row("Chromium", "app", 400),
+        ]);
+        let titles: Vec<&str> = out.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, ["Downloads", "Chrome", "Chromium", "chrome.txt", "chrome-stuff"]);
+    }
+
+        #[test]
     fn path_info_keeps_the_last_three_parents() {
         assert_eq!(path_info("/home/k/src/look/main.go"), ".../k/src/look");
         assert_eq!(path_info("/home/k/a.txt"), "/home/k");

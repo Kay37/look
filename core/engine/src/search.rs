@@ -493,6 +493,24 @@ impl QueryEngine {
             self.search_text_query(&parsed_query.normalized_query, kind_filter, block, fetch)
         };
 
+        // Files and folders come after everything else (apps, actions): a
+        // fuzzy file match must never bury the app you were typing. Stable, so
+        // each group keeps its own score order. Done before the cut so a pile
+        // of strong file matches can't push a weaker app out of the list.
+        // Skipped when the query asked for one kind (`f"`, `a"`, ...).
+        let indices = if kind_filter.is_none() && !parsed_query.is_recent {
+            let (mut first, files): (Vec<_>, Vec<_>) = indices.into_iter().partition(|(idx, _)| {
+                !matches!(
+                    self.candidates[*idx as usize].candidate.kind,
+                    CandidateKind::File | CandidateKind::Folder
+                )
+            });
+            first.extend(files);
+            first
+        } else {
+            indices
+        };
+
         // A line opening with an argument-taking block's word names that row
         // outright, so it leads whatever the text score made of the rest.
         // Not inside a scope: the rest of the line is what to match, and

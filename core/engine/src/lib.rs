@@ -1215,7 +1215,7 @@ mod tests {
     }
 
     #[test]
-    fn ambiguous_query_ingo_prefers_relevant_file_over_settings_alias_noise() {
+    fn files_rank_after_apps_even_when_the_file_matches_better() {
         let mut settings = Candidate::new(
             "setting:network",
             CandidateKind::App,
@@ -1233,11 +1233,14 @@ mod tests {
         );
 
         let engine = QueryEngine::new(vec![settings, file]);
+        // Fork rule: files and folders always come after apps, so the file is
+        // listed, but below the app it out-scored.
         let results = engine.search_scored("ingo", 10);
-        assert_eq!(
-            results.first().map(|(candidate, _)| candidate.id.as_ref()),
-            Some("file.concurrency")
-        );
+        let ids: Vec<&str> = results.iter().map(|(candidate, _)| candidate.id.as_ref()).collect();
+        assert_eq!(ids, ["setting:network", "file.concurrency"]);
+        // Asking for files only (`f"`) still gets the file.
+        let files = engine.search_scored("f\"ingo", 10);
+        assert_eq!(files.first().map(|(c, _)| c.id.as_ref()), Some("file.concurrency"));
     }
 
     #[test]
